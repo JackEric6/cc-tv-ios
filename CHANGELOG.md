@@ -1,6 +1,12 @@
 # 迭代记录
 
-当前工程版本为 `1.0.14 (18)`。
+当前工程版本为 `1.0.15 (19)`。
+
+## 2026-12-25：1.0.15 (19) 修复启动动态库闪退
+
+- 修复 IPA 启动时找不到 `@rpath/MobileVLCKit.framework/MobileVLCKit` 导致的闪退。
+- 为主程序补充 `@executable_path/Frameworks` 和 `@loader_path/Frameworks` 运行时搜索路径。
+- Actions 增加 `LC_RPATH` 与 MobileVLCKit 嵌入检查，防止同类问题回归。
 
 ## 2026-12-25：1.0.14 (18) 启动闪退恢复
 
