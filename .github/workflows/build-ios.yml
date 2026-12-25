@@ -26,7 +26,19 @@ jobs:
           /tmp/verify-player-toolbar-layout
 
       - name: Install XcodeGen
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+        run: |
+          set -euo pipefail
+          work=/tmp/xcodegen-install
+          rm -rf "$work"
+          mkdir -p "$work"
+          curl --fail --location --retry 3 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            --output "$work/xcodegen.zip"
+          unzip -q "$work/xcodegen.zip" -d "$work/unpacked"
+          binary=$(find "$work/unpacked" -type f -name xcodegen -perm -111 | head -n 1)
+          test -n "$binary"
+          sudo install "$binary" /usr/local/bin/xcodegen
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
