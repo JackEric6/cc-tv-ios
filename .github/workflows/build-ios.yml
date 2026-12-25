@@ -26,7 +26,7 @@ jobs:
           /tmp/verify-player-toolbar-layout
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
