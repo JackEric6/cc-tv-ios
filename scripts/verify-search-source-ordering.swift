@@ -33,12 +33,11 @@ struct VerifySearchSourceOrdering {
             sourceName: \.name
         )
         precondition(sorted.map(\.marker) == [
-            "guazi", "xigua", "feifan", "baofeng", "tiantang",
-            "liangzi", "ruyi", "xintong", "other-a", "other-b", "360", "changzhang", "moli",
-            "cheese", "nuomi"
+            "guazi", "tiantang", "liangzi", "feifan", "moli", "other-a", "xintong",
+            "nuomi", "changzhang", "other-b", "cheese", "ruyi", "baofeng", "xigua", "360"
         ])
         precondition(SearchSourceGroup.allCases.map(\.title) == [
-            "瓜子", "荐片", "西瓜", "非凡", "暴风", "天堂", "量子", "如意", "鑫同", "其他", "厂长", "茉莉", "奶酪", "糯米"
+            "瓜子", "荐片", "西瓜", "非凡", "暴风", "天堂", "量子", "如意", "鑫同", "其他", "厂长", "茉莉", "奶酪", "糯米", "芒果", "吉吉", "母鸡", "素博"
         ])
         precondition(SearchSourceGroup.displayName(sourceKey: "iqiyi", sourceName: "爱奇艺") == "奇艺")
         precondition(SearchSourceGroup.displayName(sourceKey: "xinlang", sourceName: "新浪资源") == "新浪")

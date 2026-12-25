@@ -510,8 +510,9 @@ struct AVPlayerContentView: View {
         let asset = AVURLAsset(url: url)
         asset.resourceLoader.setDelegate(nil, queue: nil)
         let playerItem = AVPlayerItem(asset: asset)
-        playerItem.preferredForwardBufferDuration = 0
+        playerItem.preferredForwardBufferDuration = 10
         let newPlayer = AVPlayer(playerItem: playerItem)
+        newPlayer.automaticallyWaitsToMinimizeStalling = true
         newPlayer.defaultRate = preferredRate
         newPlayer.allowsExternalPlayback = true
         newPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true

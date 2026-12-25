@@ -689,7 +689,9 @@ class ApiConfig: ObservableObject {
             }
             if let bundledSites = Self.loadBundledConfig(named: "xgzy_config_all")?.sites {
                 let migratedKeys: Set<String> = [
-                    "ffzy", "fhw88", "cz4k", "fan_moli", "fan_cheese", "fan_nomi", "ikanbot", "zanpian"
+                    "ffzy", "fhw88", "cz4k", "fan_moli", "fan_cheese", "fan_nomi", "ikanbot", "zanpian",
+                    // Windows 版内置配置新增的源，升级旧配置时一并补入 iOS。
+                    "mangguo", "jiji", "muji", "subo"
                 ]
                 for site in bundledSites {
                     guard let key = site.key?.lowercased(), migratedKeys.contains(key) else { continue }

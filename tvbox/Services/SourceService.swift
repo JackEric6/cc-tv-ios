@@ -584,15 +584,25 @@ class SourceService {
             guard let request = GuaziService.PlayRequest(url: url) else {
                 throw SourceError.invalidPlayableURL(url)
             }
-            // Resolve the dynamic address before handing media to AVPlayer.
-            // Do not depend on AVPlayer forwarding custom headers across a
-            // cross-origin redirect; Guazi serves only a short preview to
-            // default browser-like user agents.
-            let mediaURL = try await GuaziService.shared.play(request)
-            guard let playableURL = Self.validPlayableURL(mediaURL) else {
-                throw SourceError.invalidPlayableURL(mediaURL)
+            // 优先解析动态 CDN 地址，避免播放器跨域重定向时丢失请求头。
+            // 若瓜子接口瞬时失败，先返回本机回环地址，让播放器触发一次
+            // 重新请求；回环代理会在实际请求时再次获取动态地址，避免把
+            // 一次网络抖动直接表现成“无法播放”。
+            do {
+                let mediaURL = try await GuaziService.shared.play(request)
+                guard let playableURL = Self.validPlayableURL(mediaURL) else {
+                    throw SourceError.invalidPlayableURL(mediaURL)
+                }
+                return ResolvedPlaybackMedia(url: playableURL, headers: GuaziPlaybackRequest.playbackHeaders)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let proxyPort = try await GuaziPlaybackProxy.shared.startIfNeeded()
+                return ResolvedPlaybackMedia(
+                    url: request.url(port: proxyPort),
+                    headers: GuaziPlaybackRequest.playbackHeaders
+                )
             }
-            return ResolvedPlaybackMedia(url: playableURL, headers: GuaziPlaybackRequest.playbackHeaders)
         }
 
         if SearchSourceGroup.classify(sourceKey: sourceBean.key, sourceName: sourceBean.name) == .nuomi {

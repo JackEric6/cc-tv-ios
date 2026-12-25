@@ -15,6 +15,10 @@ enum SearchSourceGroup: Int, CaseIterable, Hashable, Identifiable {
     case moli
     case cheese
     case nuomi
+    case mangguo
+    case jiji
+    case muji
+    case subo
 
     var id: Int { rawValue }
 
@@ -34,6 +38,10 @@ enum SearchSourceGroup: Int, CaseIterable, Hashable, Identifiable {
         case .changzhang: return "厂长"
         case .moli: return "茉莉"
         case .other: return "其他"
+        case .mangguo: return "芒果"
+        case .jiji: return "吉吉"
+        case .muji: return "母鸡"
+        case .subo: return "素博"
         }
     }
 
@@ -96,6 +104,10 @@ enum SearchSourceGroup: Int, CaseIterable, Hashable, Identifiable {
         case "fan_nomi", "nuomi": return .nuomi
         case "cz4k", "changzhang": return .changzhang
         case "fan_moli", "moli": return .moli
+        case "mangguo": return .mangguo
+        case "jiji": return .jiji
+        case "muji": return .muji
+        case "subo": return .subo
         default: break
         }
 
@@ -112,7 +124,29 @@ enum SearchSourceGroup: Int, CaseIterable, Hashable, Identifiable {
         if name.contains("糯米") { return .nuomi }
         if name.contains("厂长") { return .changzhang }
         if name.contains("茉莉") { return .moli }
+        if name.contains("芒果") { return .mangguo }
+        if name.contains("吉吉") { return .jiji }
+        if name.contains("母鸡") { return .muji }
+        if name.contains("素博") { return .subo }
         return .other
+    }
+
+    /// 搜索结果展示优先级。相同优先级保持源第一次返回的顺序，
+    /// 这样量子、母鸡、天堂、非凡、吉吉不会被再次强行固定排序。
+    static func displayRank(sourceKey: String, sourceName: String? = nil) -> Int {
+        switch classify(sourceKey: sourceKey, sourceName: sourceName) {
+        case .guazi:
+            return 0
+        case .liangzi, .muji, .tiantang, .feifan, .jiji:
+            return 1
+        case .xigua:
+            return 3
+        case .other:
+            let key = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return key == "360zy" || key == "360" ? 3 : 2
+        default:
+            return 2
+        }
     }
 
     static func sorted<T>(
@@ -121,10 +155,28 @@ enum SearchSourceGroup: Int, CaseIterable, Hashable, Identifiable {
         sourceName: (T) -> String? = { _ in nil }
     ) -> [T] {
         values.enumerated().sorted { lhs, rhs in
-            let left = classify(sourceKey: sourceKey(lhs.element), sourceName: sourceName(lhs.element))
-            let right = classify(sourceKey: sourceKey(rhs.element), sourceName: sourceName(rhs.element))
-            if left.rawValue != right.rawValue { return left.rawValue < right.rawValue }
+            let leftRank = displayRank(sourceKey: sourceKey(lhs.element), sourceName: sourceName(lhs.element))
+            let rightRank = displayRank(sourceKey: sourceKey(rhs.element), sourceName: sourceName(rhs.element))
+            if leftRank != rightRank { return leftRank < rightRank }
             return lhs.offset < rhs.offset
         }.map(\.element)
+    }
+}
+
+/// 搜索页左侧来源筛选项。已知来源按分组显示，未知来源保留真实的两字短标签。
+struct SearchSourceFilterItem: Identifiable, Hashable {
+    enum Kind: Hashable {
+        case group(SearchSourceGroup)
+        case source(String)
+    }
+
+    let kind: Kind
+    let title: String
+
+    var id: String {
+        switch kind {
+        case .group(let group): return "group-\(group.rawValue)"
+        case .source(let key): return "source-\(key.lowercased())"
+        }
     }
 }

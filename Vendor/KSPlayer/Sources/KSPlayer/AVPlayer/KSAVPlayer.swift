@@ -18,7 +18,9 @@ public final class KSAVPlayerView: UIView {
         layer = AVPlayerLayer()
         #endif
         playerLayer.player = player
-        player.automaticallyWaitsToMinimizeStalling = false
+        // 点播场景优先保持连续播放。关闭该选项会在网络抖动时立即消耗完
+        // 缓冲并频繁停顿，尤其是跨域 HLS 分片较多的资源站。
+        player.automaticallyWaitsToMinimizeStalling = true
     }
 
     @available(*, unavailable)

@@ -1893,8 +1893,10 @@ private struct KSPlayerUIView: UIViewRepresentable {
         KSOptions.enableBrightnessGestures = true
         KSOptions.enableVolumeGestures = true
         let options = KSOptions()
-        options.preferredForwardBufferDuration = 8
-        options.maxBufferDuration = 60
+        // 点播使用更充足的前向缓冲，减少 HLS 分片请求抖动造成的卡顿。
+        // 该值仍低于长时间预加载，不会明显增加首次起播等待。
+        options.preferredForwardBufferDuration = 12
+        options.maxBufferDuration = 120
         options.isAccurateSeek = false
         playbackHeaders.forEach { options.appendHeader([$0.key: $0.value]) }
         // Start position is restored by the guarded seek path above. Leaving a

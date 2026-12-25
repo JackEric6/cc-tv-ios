@@ -61,6 +61,49 @@ class SearchViewModel: ObservableObject {
         }
     }
 
+    /// 左侧来源筛选项与卡片排序共用同一套优先级：瓜子固定第一，
+    /// 量子/母鸡/天堂/非凡/吉吉同级，西瓜和 360 统一放到最后。
+    /// 同一分组只显示一次；未纳入固定分组的源保留自己的真实短标签。
+    var sourceFilterItems: [SearchSourceFilterItem] {
+        var seenGroups = Set<SearchSourceGroup>()
+        var seenSources = Set<String>()
+        var candidates: [(item: SearchSourceFilterItem, rank: Int, offset: Int)] = []
+
+        for (offset, video) in results.enumerated() {
+            let key = video.sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            let name = sourceName(for: key)
+            let group = sourceGroup(for: key)
+            let rank = SearchSourceGroup.displayRank(sourceKey: key, sourceName: name)
+            if group == .other {
+                let normalized = key.lowercased()
+                guard seenSources.insert(normalized).inserted else { continue }
+                candidates.append((
+                    SearchSourceFilterItem(
+                        kind: .source(key),
+                        title: displayName(for: key)
+                    ),
+                    rank,
+                    offset
+                ))
+            } else {
+                guard seenGroups.insert(group).inserted else { continue }
+                candidates.append((
+                    SearchSourceFilterItem(kind: .group(group), title: group.title),
+                    rank,
+                    offset
+                ))
+            }
+        }
+
+        return candidates
+            .sorted {
+                if $0.rank != $1.rank { return $0.rank < $1.rank }
+                return $0.offset < $1.offset
+            }
+            .map(\.item)
+    }
+
     /// 站点筛选只改变本地展示，不改变原始视频的 sourceKey、id 或播放配置。
     var filteredResults: [Movie.Video] {
         if let selectedSourceGroup {

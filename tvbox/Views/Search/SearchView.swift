@@ -248,24 +248,19 @@ struct SearchView: View {
         }
     }
 
-    /// 固定顺序的来源筛选栏，仅过滤已返回结果。
+    /// 动态来源筛选栏，仅过滤已返回结果。
     private var sourceFilter: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 5) {
                 sourceGroupButton(title: "全部", group: nil)
-                ForEach([
-                    SearchSourceGroup.guazi, .xigua, .feifan, .baofeng,
-                    .tiantang, .liangzi, .ruyi, .xintong
-                ]) { group in
-                    sourceGroupButton(title: group.title, group: group)
+                ForEach(viewModel.sourceFilterItems) { item in
+                    switch item.kind {
+                    case .group(let group):
+                        sourceGroupButton(title: item.title, group: group)
+                    case .source(let key):
+                        sourceKeyButton(title: item.title, key: key)
+                    }
                 }
-                ForEach(viewModel.availableOtherSourceKeys, id: \.self) { key in
-                    sourceKeyButton(title: viewModel.displayName(for: key), key: key)
-                }
-                sourceGroupButton(title: SearchSourceGroup.changzhang.title, group: .changzhang)
-                sourceGroupButton(title: SearchSourceGroup.moli.title, group: .moli)
-                sourceGroupButton(title: SearchSourceGroup.cheese.title, group: .cheese)
-                sourceGroupButton(title: SearchSourceGroup.nuomi.title, group: .nuomi)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 8)

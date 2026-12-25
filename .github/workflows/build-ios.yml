@@ -394,14 +394,15 @@ jobs:
           import json
           sources = json.loads(source_config.read_text(encoding="utf-8"))["sites"]
           project_spec = Path("project.yml").read_text(encoding="utf-8")
-          assert 'CURRENT_PROJECT_VERSION: "16"' in project_spec
-          assert 'MARKETING_VERSION: "1.0.12"' in project_spec
-          assert len(sources) == 47
-          assert len({item["key"] for item in sources}) == 47
+          assert 'CURRENT_PROJECT_VERSION: "17"' in project_spec
+          assert 'MARKETING_VERSION: "1.0.13"' in project_spec
+          assert len(sources) == 51
+          assert len({item["key"] for item in sources}) == 51
           assert all(item["key"] not in {"yutu", "jianpian", "fan_jianpian", "fan_jp"} for item in sources)
           expected_search_sources = {
               "guazi", "xgzy", "ffzy", "bfzy", "dyttzy",
               "lzi", "360zy", "fhw88", "cz4k", "fan_moli", "fan_cheese", "fan_nomi", "ikanbot", "zanpian",
+              "mangguo", "jiji", "muji", "subo",
           }
           assert expected_search_sources.issubset({item["key"] for item in sources})
           cheese = next(item for item in sources if item["key"] == "fan_cheese")
@@ -421,8 +422,8 @@ jobs:
           assert info["CFBundleExecutable"] == "CongcongTV"
           assert info["CFBundlePackageType"] == "APPL"
           assert info["CFBundleDisplayName"] == "CongcongTV"
-          assert info["CFBundleShortVersionString"] == "1.0.12"
-          assert info["CFBundleVersion"] == "16"
+          assert info["CFBundleShortVersionString"] == "1.0.13"
+          assert info["CFBundleVersion"] == "17"
           assert info["MinimumOSVersion"] == "17.0"
           assert (app / info["CFBundleExecutable"]).is_file()
           assert (app / "xgzy_config_all.json").is_file()
@@ -442,7 +443,7 @@ jobs:
       - name: Upload IPA and build log
         uses: actions/upload-artifact@v4
         with:
-          name: CongcongTV-iOS-1.0.12-unsigned-ipa
+          name: CongcongTV-iOS-1.0.13-unsigned-ipa
           path: |
             CongcongTV-unsigned-*.ipa
             build.log

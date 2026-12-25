@@ -635,6 +635,54 @@
         "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
         "Referer": "https://www.zanpian.org/"
       }
+    },
+    {
+      "key": "mangguo",
+      "name": "芒果",
+      "type": 1,
+      "api": "http://mgzy1.tv/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "changeable": 1,
+      "filterable": 1,
+      "timeout": 25,
+      "icon": "http://mgzy1.tv/favicon.ico"
+    },
+    {
+      "key": "jiji",
+      "name": "吉吉",
+      "type": 1,
+      "api": "https://jjzy.tv/api.php/provide/vod/from/jjm3u8/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "changeable": 1,
+      "filterable": 1,
+      "timeout": 25,
+      "icon": "https://jjzy.tv/favicon.ico"
+    },
+    {
+      "key": "muji",
+      "name": "母鸡",
+      "type": 1,
+      "api": "https://mujiziyuan01.com/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "changeable": 1,
+      "filterable": 1,
+      "timeout": 25,
+      "icon": "https://mujiziyuan01.com/favicon.ico"
+    },
+    {
+      "key": "subo",
+      "name": "素博",
+      "type": 1,
+      "api": "https://subocj.com/api.php/provide/vod/at/json/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "changeable": 1,
+      "filterable": 1,
+      "timeout": 25,
+      "icon": "https://www.suboziyuan.net/favicon.ico"
     }
   ]
 }

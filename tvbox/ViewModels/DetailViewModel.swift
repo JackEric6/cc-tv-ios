@@ -78,6 +78,8 @@ class DetailViewModel: ObservableObject {
     private var purifierFallbackURL: String?
     /// 净化清单播放失败时，后台重新发布同一份净化清单，绝不回退到原始广告地址。
     private var purifiedPlaybackRecoveryTask: Task<Void, Never>?
+    /// 瓜子动态地址失败时，切换到本机回环代理重试一次。
+    private var guaziProxyRecoveryTask: Task<Void, Never>?
     private var purifiedPlaybackRecoveryAttempts = 0
     private let maxPurifiedPlaybackRecoveryAttempts = 3
     private var activePlaybackHeaders: [String: String]?
@@ -164,6 +166,8 @@ class DetailViewModel: ObservableObject {
         cancelPlaybackStartupWatchdog()
         purifiedPlaybackRecoveryTask?.cancel()
         purifiedPlaybackRecoveryTask = nil
+        guaziProxyRecoveryTask?.cancel()
+        guaziProxyRecoveryTask = nil
         purifiedPlaybackRecoveryAttempts = 0
         purifierFallbackURL = nil
         activePlaybackHeaders = nil
@@ -202,6 +206,8 @@ class DetailViewModel: ObservableObject {
         playableResolveToken = UUID()
         purifiedPlaybackRecoveryTask?.cancel()
         purifiedPlaybackRecoveryTask = nil
+        guaziProxyRecoveryTask?.cancel()
+        guaziProxyRecoveryTask = nil
         purifiedPlaybackRecoveryAttempts = 0
 
         isLoading = true
@@ -767,6 +773,8 @@ class DetailViewModel: ObservableObject {
         cancelPlaybackStartupWatchdog()
         purifiedPlaybackRecoveryTask?.cancel()
         purifiedPlaybackRecoveryTask = nil
+        guaziProxyRecoveryTask?.cancel()
+        guaziProxyRecoveryTask = nil
         purifiedPlaybackRecoveryAttempts = 0
         purifierFallbackURL = nil
         playUrl = validURL
@@ -904,6 +912,8 @@ class DetailViewModel: ObservableObject {
         cancelPlaybackStartupWatchdog()
         purifiedPlaybackRecoveryTask?.cancel()
         purifiedPlaybackRecoveryTask = nil
+        guaziProxyRecoveryTask?.cancel()
+        guaziProxyRecoveryTask = nil
         purifiedPlaybackRecoveryAttempts = 0
         purifierFallbackURL = nil
         activePlaybackHeaders = nil
@@ -1100,12 +1110,75 @@ class DetailViewModel: ObservableObject {
             recoverFromPurifiedPlaybackFailure()
             return
         }
+        if recoverGuaziPlaybackViaProxy() {
+            return
+        }
         guard !advancePlaybackRouteAfterFailure() else { return }
         cancelPlaybackStartupWatchdog()
         playUrl = nil
         isPlaying = false
         isResolvingPlaybackURL = false
         errorMessage = "当前影片的所有播放线路均失败，请更换片源或稍后重试"
+    }
+
+    /// 瓜子直连 CDN 在播放器侧失败时，改用 Android 同款的本机回环路由。
+    /// 回环地址本身不承载媒体，只负责在播放器发起请求时重新获取动态 CDN 地址，
+    /// 因此不会把旧的失效地址继续交给播放器。
+    @discardableResult
+    private func recoverGuaziPlaybackViaProxy() -> Bool {
+        guard currentSource?.key.caseInsensitiveCompare("guazi") == .orderedSame,
+              guaziProxyRecoveryTask == nil,
+              let episode = currentEpisodes[safe: selectedEpisodeIndex],
+              let request = GuaziPlaybackRequest(url: episode.url),
+              !isGuaziProxyURL(playUrl) else {
+            return false
+        }
+
+        let token = playableResolveToken
+        let flag = selectedFlag
+        let index = selectedEpisodeIndex
+        isResolvingPlaybackURL = true
+        cancelPlaybackStartupWatchdog()
+        guaziProxyRecoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let port = try await GuaziPlaybackProxy.shared.startIfNeeded()
+                guard !Task.isCancelled,
+                      self.playableResolveToken == token,
+                      self.selectedFlag == flag,
+                      self.selectedEpisodeIndex == index,
+                      self.currentSource?.key.caseInsensitiveCompare("guazi") == .orderedSame else {
+                    self.guaziProxyRecoveryTask = nil
+                    return
+                }
+                self.activePlaybackHeaders = GuaziPlaybackRequest.playbackHeaders
+                self.purifierFallbackURL = nil
+                self.playUrl = request.url(port: port)
+                self.isPlaying = true
+                self.isResolvingPlaybackURL = false
+                self.errorMessage = nil
+                self.shouldRetryAfterNetworkRecovery = false
+                self.guaziProxyRecoveryTask = nil
+                self.armPlaybackStartupWatchdog(
+                    preparedURL: request.url(port: port),
+                    fallbackURL: nil,
+                    token: token
+                )
+            } catch {
+                self.guaziProxyRecoveryTask = nil
+                self.isResolvingPlaybackURL = false
+                self.errorMessage = error.localizedDescription
+                self.shouldRetryAfterNetworkRecovery = error.isNetworkConnectionError
+            }
+        }
+        return true
+    }
+
+    private func isGuaziProxyURL(_ value: String?) -> Bool {
+        guard let value,
+              let components = URLComponents(string: value) else { return false }
+        return components.host == GuaziPlaybackRequest.localHost
+            && components.path == GuaziPlaybackRequest.localPath
     }
 
     /// 净化后的回环清单失效时，只能重建另一份净化清单。
