@@ -1,11 +1,12 @@
 # GitHub Actions 构建记录
 
-本次已构建版本：`1.0.14 (18)`。改动包含启动阶段 SwiftData 容器故障恢复，避免覆盖安装旧版本后闪退。GitHub Actions 运行 `51757535187` 已成功完成，IPA 已下载到 `.artifacts/actions-51757535187/CongcongTV-unsigned-1.0.14.ipa`。
+本次已构建版本：`1.0.15 (19)`。修复设备日志确认的 `@rpath/MobileVLCKit.framework/MobileVLCKit` 动态库加载失败，补充主程序 Frameworks 运行时搜索路径，并在 Actions 中加入 `LC_RPATH` 回归检查。GitHub Actions 运行 `51761212090` 已成功完成，IPA 已下载到 `.artifacts/actions-51761212090/CongcongTV-unsigned-1.0.15.ipa`。
 
 Actions 运行本身保存在 GitHub；此文件将重要构建与源码提交关联，便于从仓库追踪 IPA 和构建日志。IPA 是可重新生成的未签名产物，不提交到 Git。
 
 | 时间（UTC） | 分支 | 源码提交 | 结果 | Actions 运行 |
 | --- | --- | --- | --- | --- |
+| 2026-12-25 09:14 | `main` | `2b18eab` | 成功；版本 `1.0.15 (19)`，补充 `@executable_path/Frameworks` 与 `@loader_path/Frameworks`，修复 MobileVLCKit 启动加载失败；IPA 元数据和动态库嵌入检查通过 | [51761212090](https://github.com/JackEric6/cc-tv-ios/actions/runs/51761212090) |
 | 2026-12-25 08:45 | `main` | `9b5eb23` | 成功；版本 `1.0.14 (18)`，SwiftData 持久化容器失败时自动降级到内存容器，避免启动阶段闪退；IPA 元数据核验通过，产物为 `CongcongTV-unsigned-1.0.14.ipa` | [51757535187](https://github.com/JackEric6/cc-tv-ios/actions/runs/51757535187) |
 | 2026-12-25 08:19 | `main` | `a43af2a` | 成功；版本 `1.0.13 (17)`，同步 Windows 新源、优化源排序与瓜子播放回退，并提高 KSPlayer/AVPlayer 点播缓冲策略；IPA 元数据核验通过，产物为 `CongcongTV-unsigned-1.0.13.ipa` | [51754225169](https://github.com/JackEric6/cc-tv-ios/actions/runs/51754225169) |
 | 2026-11-25 05:25 | `main` | `d89b233` | 成功；版本 `1.0.12 (16)`，水印画面定位回归、iOS Release 编译、包元数据核验和 IPA 打包通过；本地保留 `CongcongTV-unsigned-1.0.12.ipa` | [45552544710](https://github.com/JackEric6/cc-tv-ios/actions/runs/45552544710) |
@@ -24,8 +25,8 @@ Actions 运行本身保存在 GitHub；此文件将重要构建与源码提交�
 
 ## 版本标记
 
-- `MARKETING_VERSION`: `1.0.14`
-- `CURRENT_PROJECT_VERSION`: `18`
+- `MARKETING_VERSION`: `1.0.15`
+- `CURRENT_PROJECT_VERSION`: `19`
 - 版本字段定义在 `project.yml`；日常迭代由 Git commit 和 Actions run 追踪。发布到需要唯一构建号的平台前，应先提升构建号。
 
 ## 构建产物
