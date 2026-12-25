@@ -1,11 +1,12 @@
 # GitHub Actions 构建记录
 
-本次待构建版本：`1.0.13 (17)`。改动包含 Windows 新影视源同步、搜索排序、瓜子播放回环回退和点播缓冲优化；Actions 成功后在此补充运行号与 IPA 产物路径。
+本次已构建版本：`1.0.13 (17)`。改动包含 Windows 新影视源同步、搜索排序、瓜子播放回环回退和点播缓冲优化。GitHub Actions 运行 `51754225169` 已成功完成，IPA 已下载到 `.artifacts/actions-51754225169/CongcongTV-iOS-1.0.13-unsigned-ipa/CongcongTV-unsigned-1.0.13.ipa`。
 
 Actions 运行本身保存在 GitHub；此文件将重要构建与源码提交关联，便于从仓库追踪 IPA 和构建日志。IPA 是可重新生成的未签名产物，不提交到 Git。
 
 | 时间（UTC） | 分支 | 源码提交 | 结果 | Actions 运行 |
 | --- | --- | --- | --- | --- |
+| 2026-12-25 08:19 | `main` | `a43af2a` | 成功；版本 `1.0.13 (17)`，同步 Windows 新源、优化源排序与瓜子播放回退，并提高 KSPlayer/AVPlayer 点播缓冲策略；IPA 元数据核验通过，产物为 `CongcongTV-unsigned-1.0.13.ipa` | [51754225169](https://github.com/JackEric6/cc-tv-ios/actions/runs/51754225169) |
 | 2026-11-25 05:25 | `main` | `d89b233` | 成功；版本 `1.0.12 (16)`，水印画面定位回归、iOS Release 编译、包元数据核验和 IPA 打包通过；本地保留 `CongcongTV-unsigned-1.0.12.ipa` | [45552544710](https://github.com/JackEric6/cc-tv-ios/actions/runs/45552544710) |
 | 2026-11-20 12:03 | `main` | `468f2e1` | 成功并已发布；版本 `1.0.8 (12)`，Windows 西瓜 SPS 插片净化迁移、切集首帧恢复及回归检查通过；IPA 已附加到 Release | [44731169006](https://github.com/JackEric6/cc-tv-ios/actions/runs/44731169006) · [Release 1.0.8](https://github.com/JackEric6/cc-tv-ios/releases/tag/1.0.8) |
 | 2026-11-04 23:44 | `main` | `e3b3c0e` | 成功并已发布；恢复 1.0.6 播放器按钮宽度与间距，版本 `1.0.7 (11)`；CI runner 调整提交 `7ef18a1`；Release 编译、布局及源码校验、元数据检查、IPA 打包和上传均通过 | [41934499545](https://github.com/JackEric6/cc-tv-ios/actions/runs/41934499545) · [Release 1.0.7](https://github.com/JackEric6/cc-tv-ios/releases/tag/1.0.7) |
@@ -22,8 +23,8 @@ Actions 运行本身保存在 GitHub；此文件将重要构建与源码提交�
 
 ## 版本标记
 
-- `MARKETING_VERSION`: `1.0.12`
-- `CURRENT_PROJECT_VERSION`: `16`
+- `MARKETING_VERSION`: `1.0.13`
+- `CURRENT_PROJECT_VERSION`: `17`
 - 版本字段定义在 `project.yml`；日常迭代由 Git commit 和 Actions run 追踪。发布到需要唯一构建号的平台前，应先提升构建号。
 
 ## 构建产物
