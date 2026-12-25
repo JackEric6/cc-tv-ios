@@ -53,7 +53,14 @@ struct CongcongTVApp: App {
     
     /// 全局共享的 SwiftData 容器。
     /// 这里显式声明 Schema，确保收藏/历史/缓存三类数据使用同一持久化存储。
-    var sharedModelContainer: ModelContainer = {
+    var sharedModelContainer: ModelContainer = Self.makeSharedModelContainer()
+
+    /// 创建 SwiftData 容器。
+    ///
+    /// 覆盖安装旧版本时，系统持久化库可能因为历史 schema 或迁移中断而无法打开。
+    /// 旧实现使用 fatalError，导致应用在启动阶段直接闪退。持久化库不可用时降级到
+    /// 内存容器，让首页和播放功能仍可使用；正常情况下仍使用默认持久化容器。
+    private static func makeSharedModelContainer() -> ModelContainer {
         let schema = Schema([
             VodCollect.self,
             VodRecord.self,
@@ -63,9 +70,19 @@ struct CongcongTVApp: App {
         do {
             return try ModelContainer(for: schema, configurations: [modelConfiguration])
         } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+            // 不让历史数据库迁移失败阻断应用启动。内存容器只作为恢复兜底，
+            // 新安装或数据库正常时不会走到这里。
+            print("SwiftData persistent container unavailable, using in-memory fallback: \(error)")
+            let fallbackConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            do {
+                return try ModelContainer(for: schema, configurations: [fallbackConfiguration])
+            } catch {
+                // Schema 本身无法创建时才属于不可恢复的程序错误；保留明确日志，
+                // 但不再因为旧持久化文件损坏而触发启动闪退。
+                preconditionFailure("Could not create fallback ModelContainer: \(error)")
+            }
         }
-    }()
+    }
     
     /// 应用窗口与根视图。
     var body: some Scene {
