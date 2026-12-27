@@ -21,6 +21,14 @@ struct PlaybackQualityOption: Identifiable, Hashable {
     }
 }
 
+/// 与当前影片标题匹配到的其他影视源。
+struct PlaybackSourceOption: Identifiable, Hashable {
+    let source: SourceBean
+    let video: Movie.Video
+
+    var id: String { source.key.lowercased() }
+}
+
 /// 详情页 ViewModel
 @MainActor
 class DetailViewModel: ObservableObject {
@@ -46,6 +54,17 @@ class DetailViewModel: ObservableObject {
     @Published var qualityOptions: [PlaybackQualityOption] = []
     /// 当前选中的清晰度 id。
     @Published var selectedQualityId: String = PlaybackQualityOption.autoIdentifier
+    /// 按片名匹配到的可切换影视源，包含当前源。
+    @Published private(set) var sourceOptions: [PlaybackSourceOption] = []
+    /// 正在加载目标影视源的详情。
+    @Published private(set) var isSwitchingSource = false
+    /// 当前详情与播放所使用的站点条目；跨源切换后供收藏、历史和下载继续使用。
+    @Published private(set) var currentVideo: Movie.Video?
+    /// 按需搜索同名片源时显示加载状态。
+    @Published private(set) var isDiscoveringSources = false
+    @Published private(set) var hasDiscoveredSources = false
+    /// 换源失败单独提示，不覆盖正在播放的播放器状态。
+    @Published private(set) var sourceSwitchError: String?
     /// 播放器高频回调进度，不直接绑定 UI，避免高频刷新引发性能问题。
     private var realtimeProgressSeconds: Double = 0
     /// 当前播放器会话是否已经回传真实进度，避免旧的续播位置覆盖拖动结果。
@@ -73,6 +92,9 @@ class DetailViewModel: ObservableObject {
     private var playableResolveTask: Task<Void, Never>?
     private var danmakuPreloadTask: Task<Void, Never>?
     private var danmakuPrefetchTask: Task<Void, Never>?
+    private var sourceDiscoveryTask: Task<Void, Never>?
+    private var sourceDiscoveryToken = UUID()
+    private var sourceSwitchToken = UUID()
     private var danmakuPrefetchKey: String?
     private var playableResolveToken = UUID()
     private var purifierFallbackURL: String?
@@ -144,6 +166,15 @@ class DetailViewModel: ObservableObject {
             danmakuPrefetchTask?.cancel()
             danmakuPrefetchTask = nil
             danmakuPrefetchKey = nil
+            sourceDiscoveryTask?.cancel()
+            sourceDiscoveryTask = nil
+            sourceDiscoveryToken = UUID()
+            sourceOptions = []
+            isDiscoveringSources = false
+            hasDiscoveredSources = false
+            sourceSwitchToken = UUID()
+            isSwitchingSource = false
+            sourceSwitchError = nil
         }
         // SwiftUI's task modifier runs again when a detail page reappears.
         // If this ViewModel still owns a valid playback session, keep the
@@ -157,6 +188,7 @@ class DetailViewModel: ObservableObject {
             && isPlaying
             && playUrl != nil
         lastVideo = video
+        currentVideo = video
         shouldAutoplayAfterNetworkRecovery = autoplay
         lastPreferredPlaybackState = preferredPlaybackState
         if canReuseExistingPlayback {
@@ -405,8 +437,355 @@ class DetailViewModel: ObservableObject {
             playbackSource: source,
             token: metadataEnrichmentToken
         )
+        sourceOptions = [PlaybackSourceOption(source: source, video: video)]
+        hasDiscoveredSources = false
         shouldRetryAfterNetworkRecovery = false
         isLoading = false
+    }
+
+    /// 用户展开影视源选择器后才查询其他站点，避免打开详情页时压占播放网络。
+    func discoverAlternativeSources(force: Bool = false) {
+        if force {
+            hasDiscoveredSources = false
+            sourceSwitchError = nil
+        }
+        guard !isDiscoveringSources, !hasDiscoveredSources,
+              let video = currentVideo,
+              let currentSource else { return }
+
+        sourceDiscoveryTask?.cancel()
+        let token = UUID()
+        sourceDiscoveryToken = token
+        let detailTitle = vodInfo?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = detailTitle.isEmpty ? video.name : detailTitle
+        let normalizedTitle = Self.normalizeMetadataTitle(title)
+        guard !normalizedTitle.isEmpty else {
+            sourceOptions = [PlaybackSourceOption(source: currentSource, video: video)]
+            hasDiscoveredSources = true
+            return
+        }
+
+        sourceOptions = [PlaybackSourceOption(source: currentSource, video: video)]
+        let candidates = ApiConfig.shared.getSearchableSources().filter {
+            $0.key.caseInsensitiveCompare(currentSource.key) != .orderedSame
+                && $0.isSearchable
+                && $0.isSelectable
+                && $0.isSupportedInSwift
+                && ($0.key.caseInsensitiveCompare("guazi") == .orderedSame || $0.isHttpApi)
+        }
+        guard !candidates.isEmpty else {
+            hasDiscoveredSources = true
+            return
+        }
+
+        let sourceService = self.sourceService
+        isDiscoveringSources = true
+        sourceDiscoveryTask = Task { [weak self, candidates, sourceService, video, title, normalizedTitle, token] in
+            let matches = await Self.searchAlternativeSources(
+                candidates,
+                title: title,
+                normalizedTitle: normalizedTitle,
+                sourceService: sourceService,
+                timeoutNanoseconds: 12_000_000_000
+            )
+            guard !Task.isCancelled, let self, self.sourceDiscoveryToken == token else { return }
+
+            var byKey: [String: SourceBean] = [:]
+            for source in candidates {
+                byKey[source.key.lowercased()] = source
+            }
+            var seen: Set<String> = [currentSource.key.lowercased()]
+            var options = [PlaybackSourceOption(source: currentSource, video: video)]
+            for match in matches {
+                let key = match.sourceKey.lowercased()
+                guard seen.insert(key).inserted, let source = byKey[key] else { continue }
+                var matchedVideo = Movie.Video(
+                    id: match.videoID,
+                    name: match.name,
+                    pic: match.pic,
+                    note: match.note,
+                    sourceKey: source.key,
+                    doubanRating: match.doubanRating
+                )
+                matchedVideo.year = match.year
+                matchedVideo.area = match.area
+                matchedVideo.type = match.type
+                matchedVideo.director = match.director
+                matchedVideo.actor = match.actor
+                matchedVideo.des = match.des
+                options.append(PlaybackSourceOption(source: source, video: matchedVideo))
+            }
+            self.sourceOptions = options
+            self.isDiscoveringSources = false
+            self.hasDiscoveredSources = true
+        }
+    }
+
+    func cancelAlternativeSourceDiscovery() {
+        guard isDiscoveringSources else { return }
+        sourceDiscoveryToken = UUID()
+        sourceDiscoveryTask?.cancel()
+        sourceDiscoveryTask = nil
+        isDiscoveringSources = false
+    }
+
+    private struct SourceSearchMatch: Sendable {
+        let sourceKey: String
+        let videoID: String
+        let name: String
+        let pic: String
+        let note: String
+        let year: String
+        let area: String
+        let type: String
+        let director: String
+        let actor: String
+        let des: String
+        let doubanRating: String
+    }
+
+    private enum SourceSearchEvent: Sendable {
+        case result(Int, SourceSearchMatch?)
+        case timeout
+    }
+
+    private static func searchAlternativeSources(
+        _ sources: [SourceBean],
+        title: String,
+        normalizedTitle: String,
+        sourceService: SourceService,
+        timeoutNanoseconds: UInt64
+    ) async -> [SourceSearchMatch] {
+        let concurrency = min(8, sources.count)
+        return await withTaskGroup(of: SourceSearchEvent.self, returning: [SourceSearchMatch].self) { group in
+            group.addTask {
+                try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+                return .timeout
+            }
+            var nextIndex = 0
+            for _ in 0..<concurrency {
+                let index = nextIndex
+                nextIndex += 1
+                group.addTask {
+                    let result = await searchAlternativeSource(
+                        sources[index],
+                        index: index,
+                        title: title,
+                        normalizedTitle: normalizedTitle,
+                        sourceService: sourceService
+                    )
+                    return .result(result.0, result.1)
+                }
+            }
+
+            var indexedMatches: [(Int, SourceSearchMatch)] = []
+            var pendingSources = concurrency
+            while let event = await group.next() {
+                guard case let .result(index, match) = event else {
+                    group.cancelAll()
+                    break
+                }
+                pendingSources -= 1
+                if let match { indexedMatches.append((index, match)) }
+                if nextIndex < sources.count {
+                    let next = nextIndex
+                    nextIndex += 1
+                    pendingSources += 1
+                    group.addTask {
+                        let result = await searchAlternativeSource(
+                            sources[next],
+                            index: next,
+                            title: title,
+                            normalizedTitle: normalizedTitle,
+                            sourceService: sourceService
+                        )
+                        return .result(result.0, result.1)
+                    }
+                }
+                if pendingSources == 0 {
+                    group.cancelAll()
+                    break
+                }
+            }
+            group.cancelAll()
+            return indexedMatches.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    private static func searchAlternativeSource(
+        _ source: SourceBean,
+        index: Int,
+        title: String,
+        normalizedTitle: String,
+        sourceService: SourceService
+    ) async -> (Int, SourceSearchMatch?) {
+        guard !Task.isCancelled,
+              let matches = try? await sourceService.search(sourceBean: source, keyword: title),
+              let video = matches.first(where: {
+                  normalizeMetadataTitle($0.name) == normalizedTitle
+              }), !video.id.isEmpty else {
+            return (index, nil)
+        }
+        return (index, SourceSearchMatch(
+            sourceKey: source.key,
+            videoID: video.id,
+            name: video.name,
+            pic: video.pic,
+            note: video.note,
+            year: video.year,
+            area: video.area,
+            type: video.type,
+            director: video.director,
+            actor: video.actor,
+            des: video.des,
+            doubanRating: video.doubanRating
+        ))
+    }
+
+    /// 切换到同片的另一个影视源，并保持当前集和进度。
+    /// 先获取目标源详情，成功后才替换当前播放状态；查询失败时旧播放仍可继续。
+    @discardableResult
+    func switchPlaybackSource(to sourceKey: String) async -> Bool {
+        guard !isSwitchingSource,
+              let option = sourceOptions.first(where: {
+                  $0.source.key.caseInsensitiveCompare(sourceKey) == .orderedSame
+              }),
+              currentSource?.key.caseInsensitiveCompare(sourceKey) != .orderedSame else { return false }
+
+        let token = UUID()
+        sourceSwitchToken = token
+        var progress = currentPlaybackSeconds()
+        let priorEpisodeIndex = selectedEpisodeIndex
+        let priorEpisodeName = currentEpisodes.indices.contains(selectedEpisodeIndex)
+            ? currentEpisodes[selectedEpisodeIndex].name
+            : ""
+        isSwitchingSource = true
+        sourceSwitchError = nil
+        defer {
+            if sourceSwitchToken == token {
+                isSwitchingSource = false
+            }
+        }
+
+        do {
+            guard let loadedInfo = try await sourceService.getDetail(
+                sourceBean: option.source,
+                vodId: option.video.id
+            ) else {
+                throw SourceError.invalidResponse("目标影视源没有返回影片详情")
+            }
+            guard !Task.isCancelled, sourceSwitchToken == token else { return false }
+            progress = max(progress, currentPlaybackSeconds())
+
+            var targetInfo = Self.mergeMissingMetadata(loadedInfo, from: option.video)
+            targetInfo.id = option.video.id
+            targetInfo.sourceKey = option.source.key
+            let availableFlags = targetInfo.playFlags.filter {
+                !targetInfo.playUrlMap[$0, default: []].isEmpty
+            }
+            guard !availableFlags.isEmpty else {
+                throw SourceError.invalidResponse("目标影视源没有可播放线路")
+            }
+            let targetFlag = availableFlags.contains(selectedFlag)
+                ? selectedFlag
+                : PlaybackLineSelectionPolicy.preferredFlag(
+                    in: availableFlags,
+                    sourceKey: option.source.key,
+                    sourceName: option.source.name,
+                    sourceAPI: option.source.api
+                ) ?? availableFlags[0]
+            let episodes = targetInfo.playUrlMap[targetFlag, default: []]
+            guard !episodes.isEmpty else {
+                throw SourceError.invalidResponse("目标影视源没有可播放剧集")
+            }
+            let matchedIndex = priorEpisodeName.isEmpty ? nil : episodes.firstIndex(where: {
+                Self.normalizeMetadataTitle($0.name) == Self.normalizeMetadataTitle(priorEpisodeName)
+            })
+            let targetEpisodeIndex = matchedIndex ?? min(max(priorEpisodeIndex, 0), episodes.count - 1)
+            let targetEpisode = episodes[targetEpisodeIndex]
+            let normalizedURL = normalizedEpisodeURL(targetEpisode.url)
+            guard SourceService.validPlayableURL(normalizedURL) != nil else {
+                throw SourceError.invalidPlayableURL(targetEpisode.url)
+            }
+
+            // 目标详情已准备好后再提交切换，阻止旧异步解析任务覆盖新源状态。
+            metadataEnrichmentTask?.cancel()
+            metadataEnrichmentTask = nil
+            detailLoadToken = UUID()
+            initializedDetailLoadToken = detailLoadToken
+            metadataEnrichmentToken = UUID()
+            playableResolveTask?.cancel()
+            playableResolveTask = nil
+            playableResolveToken = UUID()
+            purifiedPlaybackRecoveryTask?.cancel()
+            purifiedPlaybackRecoveryTask = nil
+            guaziProxyRecoveryTask?.cancel()
+            guaziProxyRecoveryTask = nil
+            danmakuPreloadTask?.cancel()
+            danmakuPreloadTask = nil
+            danmakuPrefetchTask?.cancel()
+            danmakuPrefetchTask = nil
+            danmakuPrefetchKey = nil
+            cancelPlaybackStartupWatchdog()
+            purifierFallbackURL = nil
+            activePlaybackHeaders = nil
+            purifiedPlaybackRecoveryAttempts = 0
+            attemptedPlaybackFlags.removeAll()
+
+            var targetVideo = option.video
+            if Self.isBlank(targetVideo.pic) { targetVideo.pic = targetInfo.pic }
+            if Self.isBlank(targetVideo.note) { targetVideo.note = targetInfo.note }
+            if Self.isBlank(targetVideo.year) { targetVideo.year = targetInfo.year }
+            if Self.isBlank(targetVideo.area) { targetVideo.area = targetInfo.area }
+            if Self.isBlank(targetVideo.type) { targetVideo.type = targetInfo.typeName }
+            if Self.isBlank(targetVideo.director) { targetVideo.director = targetInfo.director }
+            if Self.isBlank(targetVideo.actor) { targetVideo.actor = targetInfo.actor }
+            if Self.isBlank(targetVideo.des) { targetVideo.des = targetInfo.des }
+            if Self.isBlank(targetVideo.doubanRating) { targetVideo.doubanRating = targetInfo.doubanRating }
+            targetVideo.sourceKey = option.source.key
+
+            currentSource = option.source
+            lastVideo = targetVideo
+            currentVideo = targetVideo
+            vodInfo = targetInfo
+            selectedFlag = targetFlag
+            selectedEpisodeIndex = targetEpisodeIndex
+            vodInfo?.playFlag = targetFlag
+            vodInfo?.playIndex = targetEpisodeIndex
+            resumeSeconds = progress
+            realtimeProgressSeconds = progress
+            hasRealtimeProgressSnapshot = false
+            pendingResumeProtection = progress > 0
+                ? (position: progress, deadline: Date().addingTimeInterval(4))
+                : nil
+            // The old source's other episode indexes may not map to the new source.
+            // Keep the current episode position and require fresh progress for its episodes.
+            episodeProgress.removeAll()
+            episodeProgress[Self.playbackProgressKey(flag: targetFlag, episodeIndex: targetEpisodeIndex)] = progress
+            updateQualityOptions(for: normalizedURL, resetSelection: true)
+            isPlaying = true
+            isResolvingPlaybackURL = true
+            shouldAutoplayAfterNetworkRecovery = true
+            shouldRetryAfterNetworkRecovery = false
+            errorMessage = nil
+            resolvePlayableURLIfNeeded(normalizedURL)
+            startMetadataEnrichment(
+                originalVideo: targetVideo,
+                playbackInfo: targetInfo,
+                playbackSource: option.source,
+                token: metadataEnrichmentToken
+            )
+            var reorderedOptions = sourceOptions.filter {
+                $0.source.key.caseInsensitiveCompare(option.source.key) != .orderedSame
+            }
+            reorderedOptions.insert(PlaybackSourceOption(source: option.source, video: targetVideo), at: 0)
+            sourceOptions = reorderedOptions
+            return true
+        } catch {
+            guard sourceSwitchToken == token else { return false }
+            sourceSwitchError = error.localizedDescription
+            return false
+        }
     }
 
     /// 网络恢复后重新验证当前详情源；只恢复此前因网络失败的请求。
@@ -1118,7 +1497,12 @@ class DetailViewModel: ObservableObject {
         playUrl = nil
         isPlaying = false
         isResolvingPlaybackURL = false
-        errorMessage = "当前影片的所有播放线路均失败，请更换片源或稍后重试"
+        let diagnostic = PlaybackFailureDiagnosticStore.consume()
+        if let diagnostic {
+            errorMessage = "当前影片的所有播放线路均失败，请更换片源或稍后重试。\(diagnostic)"
+        } else {
+            errorMessage = "当前影片的所有播放线路均失败，请更换片源或稍后重试"
+        }
     }
 
     /// 瓜子直连 CDN 在播放器侧失败时，改用 Android 同款的本机回环路由。

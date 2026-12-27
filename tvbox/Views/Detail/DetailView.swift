@@ -29,6 +29,7 @@ struct DetailView: View {
     @State private var markerRevision = 0
     @State private var isCollected = false
     @State private var showEpisodePicker = false
+    @State private var showSourcePicker = false
     @State private var showDownloadEpisodePicker = false
     @State private var selectedDownloadEpisodes: Set<Int> = []
     @State private var downloadToastMessage: String?
@@ -44,6 +45,12 @@ struct DetailView: View {
                 // 播放器区域
                 if shouldShowInlinePlayer {
                     inlinePlayerSection
+                }
+
+                if viewModel.vodInfo != nil {
+                    sourcePickerButton
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
                 }
 
                 // 视频信息
@@ -78,7 +85,7 @@ struct DetailView: View {
         // 标题只在 16:9 播放器下方显示，避免从导航栏向内容区跳动的中间态。
         .navigationTitle("")
         #else
-        .navigationTitle(video.name)
+        .navigationTitle(displayName)
         #endif
         #if os(macOS)
         .toolbar((showFullScreen || pendingMacWindowFullScreen) ? .hidden : .visible, for: .windowToolbar)
@@ -126,6 +133,39 @@ struct DetailView: View {
                     }
                 }
             )
+        }
+        .sheet(isPresented: $showSourcePicker) {
+            PlaybackSourcePickerSheet(
+                options: viewModel.sourceOptions,
+                currentSourceKey: activeVideo.sourceKey,
+                isDiscovering: viewModel.isDiscoveringSources,
+                hasDiscovered: viewModel.hasDiscoveredSources,
+                isSwitching: viewModel.isSwitchingSource,
+                errorMessage: viewModel.sourceSwitchError,
+                onSelect: { sourceKey in
+                    guard sourceKey.caseInsensitiveCompare(activeVideo.sourceKey) != .orderedSame else {
+                        showSourcePicker = false
+                        return
+                    }
+                    flushPlaybackHistoryBeforeSwitch()
+                    Task { @MainActor in
+                        guard await viewModel.switchPlaybackSource(to: sourceKey) else { return }
+                        beginPlaybackSession(forEpisodeSwitch: true)
+                        refreshCollectState()
+                        saveHistoryForCurrentEpisode()
+                        showSourcePicker = false
+                    }
+                },
+                onRetry: {
+                    viewModel.discoverAlternativeSources(force: true)
+                }
+            )
+            .onAppear {
+                viewModel.discoverAlternativeSources()
+            }
+            .onDisappear {
+                viewModel.cancelAlternativeSourceDiscovery()
+            }
         }
         .task(id: "\(video.sourceKey)-\(video.id)") {
             let savedPlaybackState = CacheStore.shared.getPlaybackState(
@@ -197,7 +237,7 @@ struct DetailView: View {
                     onPlayNext: { [playbackSessionToken] in
                         playNextEpisodeIfNeeded(sessionToken: playbackSessionToken)
                     },
-                    danmakuTitle: viewModel.vodInfo?.name ?? video.name,
+                    danmakuTitle: viewModel.vodInfo?.name ?? activeVideo.name,
                     danmakuEpisode: currentDanmakuEpisode,
                     systemController: sharedSystemController,
                     vlcController: sharedVLCController,
@@ -231,6 +271,60 @@ struct DetailView: View {
         // 详情页始终保留唯一的播放器实例，避免重建第二个控制器。
         return true
         #endif
+    }
+
+    private var activeVideo: Movie.Video {
+        viewModel.currentVideo ?? video
+    }
+
+    private var sourcePickerButton: some View {
+        Button {
+            showSourcePicker = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("影视源")
+                    .font(.system(size: 14, weight: .semibold))
+                if viewModel.isDiscoveringSources {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white.opacity(0.8))
+                } else if viewModel.sourceOptions.count > 1 {
+                    Text("\(viewModel.sourceOptions.count) 个")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.62))
+                }
+                Spacer()
+                Text(currentSourceDisplayName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.72))
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.5))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择影视源，当前：\(currentSourceDisplayName)")
+    }
+
+    private var currentSourceDisplayName: String {
+        let key = activeVideo.sourceKey
+        if let selected = viewModel.sourceOptions.first(where: {
+            $0.source.key.caseInsensitiveCompare(key) == .orderedSame
+        }) {
+            return selected.source.name
+        }
+        return apiConfig.getSource(key: key)?.name ?? "当前源"
     }
 
     /// 始终保留固定的 16:9 播放器区域。详情请求和播放地址解析期间只替换
@@ -279,7 +373,7 @@ struct DetailView: View {
                     onResetOutro: resetOutro,
                     introLabel: introMarkerLabel,
                     outroLabel: outroMarkerLabel,
-                    danmakuTitle: viewModel.vodInfo?.name ?? video.name,
+                    danmakuTitle: viewModel.vodInfo?.name ?? activeVideo.name,
                     danmakuEpisode: currentDanmakuEpisode,
                     displayEpisodeTitle: currentPlayerEpisodeTitle,
                     danmakuEnabled: isDanmakuEnabled,
@@ -502,13 +596,15 @@ struct DetailView: View {
 
     private var displayName: String {
         let enrichedName = viewModel.vodInfo?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return enrichedName.isEmpty ? video.name : enrichedName
+        return enrichedName.isEmpty ? activeVideo.name : enrichedName
     }
 
     private var sourceName: String {
-        let sourceKey = video.sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sourceKey = activeVideo.sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sourceKey.isEmpty,
-              let source = apiConfig.getSource(key: sourceKey) else {
+              let source = viewModel.sourceOptions.first(where: {
+                  $0.source.key.caseInsensitiveCompare(sourceKey) == .orderedSame
+              })?.source ?? apiConfig.getSource(key: sourceKey) else {
             return ""
         }
         let configuredName = source.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -521,21 +617,21 @@ struct DetailView: View {
     private var displayPoster: String {
         // 优先使用跨源海报缓存，避免当前播放源（尤其暴风源）的失效 vod_pic
         // 覆盖搜索阶段已经确认可用的同名海报。仅替换展示图片，不改变播放源或影片 ID。
-        if !PosterCache.isGuaziSource(video.sourceKey) {
-            for title in [displayName, video.name] {
-                if let cached = PosterCache.cachedPoster(for: title, sourceKey: video.sourceKey) {
+        if !PosterCache.isGuaziSource(activeVideo.sourceKey) {
+            for title in [displayName, activeVideo.name] {
+                if let cached = PosterCache.cachedPoster(for: title, sourceKey: activeVideo.sourceKey) {
                     return cached
                 }
             }
         }
         let enrichedPoster = viewModel.vodInfo?.pic.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return enrichedPoster.isEmpty ? video.pic : enrichedPoster
+        return enrichedPoster.isEmpty ? activeVideo.pic : enrichedPoster
     }
 
     private var displayRating: String {
         let enrichedRating = viewModel.vodInfo?.doubanRating ?? ""
         let formattedEnrichedRating = Movie.Video.formatDoubanRating(enrichedRating)
-        return formattedEnrichedRating.isEmpty ? video.formattedDoubanRating : formattedEnrichedRating
+        return formattedEnrichedRating.isEmpty ? activeVideo.formattedDoubanRating : formattedEnrichedRating
     }
 
     @ViewBuilder
@@ -594,8 +690,8 @@ struct DetailView: View {
 
     private var currentDownloadIdentifier: String {
         DownloadRequest.identifier(
-            sourceKey: video.sourceKey,
-            videoID: video.id,
+            sourceKey: activeVideo.sourceKey,
+            videoID: activeVideo.id,
             episodeIndex: viewModel.selectedEpisodeIndex
         )
     }
@@ -662,11 +758,11 @@ struct DetailView: View {
             return
         }
 
-        let title = displayName.isEmpty ? video.name : displayName
+        let title = displayName.isEmpty ? activeVideo.name : displayName
         let episodeName = viewModel.currentEpisodes[episodeIndex].name
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let sourceKey = video.sourceKey
-        let videoID = video.id
+        let sourceKey = activeVideo.sourceKey
+        let videoID = activeVideo.id
         let currentIndex = viewModel.selectedEpisodeIndex
         let episodeURL = viewModel.currentEpisodes[episodeIndex].url
         // 瓜子播放地址带有短时令牌；下载时必须从虚拟 PlayRequest
@@ -944,12 +1040,12 @@ struct DetailView: View {
     }
 
     private var playbackMarkerKey: String {
-        let title = (viewModel.vodInfo?.name ?? video.name)
+        let title = (viewModel.vodInfo?.name ?? activeVideo.name)
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
             .lowercased()
         let normalized = title.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.map(String.init).joined()
-        return normalized.isEmpty ? video.id : normalized
+        return normalized.isEmpty ? activeVideo.id : normalized
     }
 
     private var introMarker: Double {
@@ -1061,7 +1157,7 @@ struct DetailView: View {
 
         // CacheStore 的写入方法本身运行在 MainActor，同步写入可避免异步任务乱序覆盖最新进度。
         CacheStore.shared.addRecord(
-            video,
+            activeVideo,
             playNote: playNote,
             playbackState: playbackState,
             context: modelContext
@@ -1153,8 +1249,8 @@ struct DetailView: View {
 
     private func refreshCollectState() {
         isCollected = CacheStore.shared.isCollected(
-            vodId: video.id,
-            sourceKey: video.sourceKey,
+            vodId: activeVideo.id,
+            sourceKey: activeVideo.sourceKey,
             context: modelContext
         )
     }
@@ -1162,12 +1258,12 @@ struct DetailView: View {
     private func toggleCollect() {
         if isCollected {
             CacheStore.shared.removeCollect(
-                vodId: video.id,
-                sourceKey: video.sourceKey,
+                vodId: activeVideo.id,
+                sourceKey: activeVideo.sourceKey,
                 context: modelContext
             )
         } else {
-            CacheStore.shared.addCollect(video, context: modelContext)
+            CacheStore.shared.addCollect(activeVideo, context: modelContext)
         }
         refreshCollectState()
     }
@@ -1238,6 +1334,124 @@ struct DetailView: View {
         appState.exitPlayerFullScreen()
     }
     #endif
+}
+
+private struct PlaybackSourcePickerSheet: View {
+    let options: [PlaybackSourceOption]
+    let currentSourceKey: String
+    let isDiscovering: Bool
+    let hasDiscovered: Bool
+    let isSwitching: Bool
+    let errorMessage: String?
+    let onSelect: (String) -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("同一影片的可用来源会列在这里。切换后尽量保留当前集和播放进度。")
+                        .font(.system(size: 13))
+                        .foregroundColor(.white.opacity(0.62))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
+
+                    if isDiscovering {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(.white)
+                            Text("正在搜索同名影视源…")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(.white.opacity(0.8))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, 16)
+                    } else if options.count <= 1 {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(hasDiscovered ? "暂未找到其他同名影视源" : "正在准备来源列表…")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(.white.opacity(0.75))
+                            if hasDiscovered {
+                                Button("重新搜索") { onRetry() }
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.yellow)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, 16)
+                    }
+
+                    if let errorMessage, !errorMessage.isEmpty {
+                        Text("切换失败：\(errorMessage)")
+                            .font(.system(size: 13))
+                            .foregroundColor(.orange)
+                            .padding(.horizontal, 16)
+                    }
+
+                    ForEach(options) { option in
+                        let isCurrent = option.source.key.caseInsensitiveCompare(currentSourceKey) == .orderedSame
+                        Button {
+                            onSelect(option.source.key)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: isCurrent ? "checkmark.circle.fill" : "play.circle")
+                                    .font(.system(size: 20, weight: .medium))
+                                    .foregroundColor(isCurrent ? .yellow : .white.opacity(0.62))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(option.source.name)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundColor(.white)
+                                        if isCurrent {
+                                            Text("正在播放")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundColor(.yellow)
+                                        }
+                                    }
+                                    let subtitle = option.video.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    Text(subtitle.isEmpty ? option.video.name : subtitle)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.white.opacity(0.58))
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                if isSwitching && !isCurrent {
+                                    ProgressView().tint(.white)
+                                } else if !isCurrent {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.48))
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 13)
+                            .background(Color.white.opacity(isCurrent ? 0.11 : 0.06), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSwitching || isCurrent)
+                        .padding(.horizontal, 16)
+                    }
+
+                    if isSwitching {
+                        Text("正在获取所选来源的播放信息…")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.58))
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 12)
+                    }
+                }
+            }
+            .background(AppTheme.primaryGradient.ignoresSafeArea())
+            .navigationTitle("选择影视源")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .presentationDetents([.medium, .large])
+            #endif
+        }
+    }
 }
 
 private struct EpisodePickerSheet: View {

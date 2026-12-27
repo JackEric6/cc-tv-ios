@@ -3243,6 +3243,7 @@ private struct KSPlayerUIView: UIViewRepresentable {
         func playerController(finish error: Error?) {
             danmakuView?.reset()
             guard error == nil else {
+                PlaybackFailureDiagnosticStore.record(error: error, url: url)
                 DispatchQueue.main.async { [weak self] in
                     self?.reportPlaybackFailure()
                 }
@@ -3255,6 +3256,7 @@ private struct KSPlayerUIView: UIViewRepresentable {
 
         func resetPlaybackFailure() {
             didReportPlaybackFailure = false
+            PlaybackFailureDiagnosticStore.clear()
         }
 
         func reportPlaybackFailure() {
